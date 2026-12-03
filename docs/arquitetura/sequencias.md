@@ -1,4 +1,4 @@
-# Diagramas de sequência da Fase 3 (monolito)
+# Diagramas de sequência
 
 ## 1. Autenticação do cliente por CPF
 
@@ -65,7 +65,7 @@ sequenceDiagram
     participant DB as RDS PostgreSQL
     participant NR as New Relic
 
-    E->>GW: POST /hom/ordensDeServico<br/>Authorization: Bearer JWT, x-correlationid
+    E->>GW: POST /hom/ordensDeServico<br/>Authorization: Bearer JWT · x-correlationid
     GW->>AZ: valida JWT (cache de 5 min por token)
     AZ->>AZ: assinatura RS256, exp, iss, aud
     alt token inválido
@@ -74,7 +74,7 @@ sequenceDiagram
         AZ-->>E: 403
     end
     AZ-->>GW: policy Allow (rotas da role)
-    GW->>APP: HTTP_PROXY para a NLB (stage variable appHost)
+    GW->>APP: HTTP_PROXY → NLB (stage variable appHost)
     APP->>APP: CorrelationIdFilter (MDC + header)
     APP->>APP: Spring Security valida JWT (JWKS) e role ADMIN
     APP->>DB: valida cliente e veículo
@@ -109,5 +109,5 @@ sequenceDiagram
     else pela API
         C->>APP: POST /ordensDeServico/{id}/aprovar (token CLIENTE, só a própria OS)
     end
-    APP->>DB: reserva estoque, depois APROVADA ou AGUARDANDO_AQUISICAO
+    APP->>DB: reserva estoque → APROVADA ou AGUARDANDO_AQUISICAO
 ```

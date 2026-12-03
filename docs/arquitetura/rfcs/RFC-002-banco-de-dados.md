@@ -1,4 +1,4 @@
-# RFC-002: Banco de dados gerenciado
+# RFC-002 — Banco de dados gerenciado
 
 - **Status:** Aceita
 - **Autores:** Grupo 52

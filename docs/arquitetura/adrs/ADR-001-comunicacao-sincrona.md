@@ -1,6 +1,6 @@
-# ADR-001: Comunicação síncrona REST via API Gateway
+# ADR-001 — Comunicação síncrona REST via API Gateway
 
-- **Status:** Aceita; entre os serviços, substituída pela [RFC-005](../rfcs/RFC-005-mensageria.md) na Fase 4
+- **Status:** Aceita
 - **Data:** 2026-10
 
 ## Contexto
@@ -13,8 +13,8 @@ Os fluxos da oficina são interativos: abrir OS, consultar, aprovar orçamento. 
 
 Toda a comunicação é **síncrona, via REST/HTTP**, centralizada no API Gateway:
 
-- `/auth`, `/auth/token` e `/.well-known/jwks.json` usam **AWS_PROXY** para a Lambda de autenticação.
-- Rotas da aplicação usam **HTTP_PROXY** para a NLB do EKS, protegidas pelo Lambda Authorizer.
+- `/auth`, `/auth/token` e `/.well-known/jwks.json` → **AWS_PROXY** para a Lambda de autenticação.
+- Rotas da aplicação → **HTTP_PROXY** para a NLB do EKS, protegidas pelo Lambda Authorizer.
 - O destino de cada integração vem de **stage variables** (`appHost`, `authFunction`, `authorizerFunction`), então o mesmo contrato OpenAPI serve todos os ambientes.
 - Um header `x-correlationid` atravessa Gateway e aplicação e aparece nos logs.
 - O envio de e-mail é feito de forma síncrona dentro da requisição. Falhas viram o evento `IntegracaoFalha` no New Relic, que dispara alerta.

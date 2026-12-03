@@ -1,4 +1,4 @@
-# ADR-002: Escalabilidade com HPA e Cluster Autoscaler
+# ADR-002 — Escalabilidade com HPA e Cluster Autoscaler
 
 - **Status:** Aceita
 - **Data:** 2026-10
@@ -11,10 +11,10 @@ A Fase 3 exige Kubernetes com escalabilidade. A aplicação é stateless (sessã
 
 Escalar em duas camadas:
 
-1. **Pods: HorizontalPodAutoscaler** (`k8s/hpa.yaml`, `autoscaling/v2`):
+1. **Pods — HorizontalPodAutoscaler** (`k8s/hpa.yaml`, `autoscaling/v2`):
    - `minReplicas: 1`, `maxReplicas: 2`;
    - métrica: CPU média de **70%** dos requests (via `metrics-server`).
-2. **Nós: Cluster Autoscaler** (IRSA, no repositório do EKS):
+2. **Nós — Cluster Autoscaler** (IRSA, no repositório do EKS):
    - managed node group `t3.small`, **min 2, desired 2, max 3**.
 
 Os recursos do container ficam dimensionados para caber dois pods em nós diferentes:

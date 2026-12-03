@@ -1,4 +1,4 @@
-# RFC-003: Estratégia de autenticação
+# RFC-003 — Estratégia de autenticação
 
 - **Status:** Aceita
 - **Autores:** Grupo 52
@@ -11,8 +11,8 @@ Na Fase 2, a autenticação usava **Keycloak** rodando como pod no EKS, com `cli
 ## Proposta
 
 1. **Uma Lambda emite os dois tipos de JWT** (RS256, mesma chave):
-   - `POST /auth` com o CPF gera `roles: ["CLIENTE"]`. Valida os dígitos, consulta `clientes` (existe, `ativo`, tipo CPF).
-   - `POST /auth/token` com `client_credentials` gera `roles: ["ADMIN"]`. Compara o hash SHA-256 do `client_secret`.
+   - `POST /auth` com o CPF → `roles: ["CLIENTE"]`. Valida os dígitos, consulta `clientes` (existe, `ativo`, tipo CPF).
+   - `POST /auth/token` com `client_credentials` → `roles: ["ADMIN"]`. Compara o hash SHA-256 do `client_secret`.
 2. **Chave pública publicada como JWKS** em `GET /.well-known/jwks.json`.
 3. **Validação em duas camadas:**
    - no **Gateway**, por um Lambda Authorizer (TOKEN) que valida assinatura, `exp`, `iss`, `aud` e devolve uma policy só com as rotas da role;

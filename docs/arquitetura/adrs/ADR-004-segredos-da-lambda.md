@@ -1,6 +1,6 @@
-# ADR-004: Segredos da Lambda por variável de ambiente
+# ADR-004 — Segredos da Lambda por variável de ambiente
 
-- **Status:** Aceita; na Fase 4 a Lambda deixa de usar a credencial do RDS ([ADR-011](ADR-011-projecao-de-clientes-na-lambda.md))
+- **Status:** Aceita
 - **Data:** 2026-10
 
 ## Contexto
