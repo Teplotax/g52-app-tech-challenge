@@ -1,4 +1,4 @@
-# ADR-006 — Autorização por roles CLIENTE e ADMIN
+# ADR-006: Autorização por roles CLIENTE e ADMIN
 
 - **Status:** Aceita
 - **Data:** 2026-10
