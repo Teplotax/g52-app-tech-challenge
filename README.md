@@ -39,7 +39,7 @@ A documentação arquitetural completa (diagrama de componentes, diagramas de se
 
 ### Componentes da aplicação
 
-App e MailPit rodam como `Deployment`s independentes (cada um com seu próprio Pod, réplicas e Service), tanto localmente (via `docker-compose.yml`) quanto no cluster (`k8s/deployment.yaml`, `k8s/mailpit.yaml`) — o HPA escala só o Deployment da app. O banco é um **RDS PostgreSQL 16** gerenciado, fora do cluster (repositório [`g52-infra-rds-tech-challenge`](https://github.com/Teplotax/g52-infra-rds-tech-challenge)). A app alcança o banco porque os nós do EKS anexam o SG `g52-rds-tech-challenge-clients`.
+App e MailPit rodam como `Deployment`s independentes (cada um com seu próprio Pod, réplicas e Service), tanto localmente (via `docker-compose.yml`) quanto no cluster (`k8s/deployment.yaml`, `k8s/mailpit.yaml`). O HPA escala só o Deployment da app. O banco é um **RDS PostgreSQL 16** gerenciado, fora do cluster (repositório [`g52-infra-rds-tech-challenge`](https://github.com/Teplotax/g52-infra-rds-tech-challenge)). A app alcança o banco porque os nós do EKS anexam o SG `g52-rds-tech-challenge-clients`.
 
 A autenticação fica fora do cluster, na Function Serverless do repositório [`g52-lambda-tech-challenge`](https://github.com/Teplotax/g52-lambda-tech-challenge). Ela emite dois tipos de JWT (RS256), diferenciados pela claim `roles`:
 
@@ -53,13 +53,13 @@ flowchart LR
     client(["Cliente HTTP"])
 
     subgraph ns["Namespace tech-challenge"]
-        app["Deployment tech-challenge-ms<br/>Spring Boot · :8080<br/>HPA 1–2 réplicas"]
-        mp["Deployment mailpit<br/>SMTP :1025 · Web :8025"]
+        app["Deployment tech-challenge-ms<br/>Spring Boot, :8080<br/>HPA 1 a 2 réplicas"]
+        mp["Deployment mailpit<br/>SMTP :1025, Web :8025"]
     end
 
     pg[("RDS PostgreSQL 16<br/>g52-rds-tech-challenge-{env}")]
 
-    lambda["Lambda g52-lambda-auth-{env}<br/>POST /auth · JWKS"]
+    lambda["Lambda g52-lambda-auth-{env}<br/>POST /auth, JWKS"]
 
     client -- "POST /auth (CPF)" --> lambda
     client -- "REST + JWT" --> app
@@ -68,7 +68,7 @@ flowchart LR
     app -- "JDBC + Flyway" --> pg
 ```
 
-Camadas internas da API (Clean Architecture): `controller` → `usecase`/`service` → `gateway` (interface + `gateway/impl`) → `gateway/database` (entidades JPA + repositórios), com `dto`s de request/response e `domain` representando as entidades de negócio (`Cliente`, `Veiculo`/`Marca`/`Modelo`, `Peca`, `Insumo`, `Servico`, `OrdemDeServico`, `ApprovalLink`).
+Camadas internas da API (Clean Architecture): `controller`, `usecase`/`service`, `gateway` (interface + `gateway/impl`), `gateway/database` (entidades JPA + repositórios), com `dto`s de request/response e `domain` representando as entidades de negócio (`Cliente`, `Veiculo`/`Marca`/`Modelo`, `Peca`, `Insumo`, `Servico`, `OrdemDeServico`, `ApprovalLink`).
 
 ### Infraestrutura provisionada
 
@@ -81,9 +81,9 @@ flowchart TB
     subgraph aws["AWS us-east-1"]
         apigw["API Gateway REST<br/>api-g52-tech-challenge-v1"]
         authz["Lambda Authorizer<br/>g52-lambda-auth-{env}-authorizer"]
-        auth["Lambda g52-lambda-auth-{env}<br/>POST /auth · JWKS"]
+        auth["Lambda g52-lambda-auth-{env}<br/>POST /auth, JWKS"]
 
-        subgraph eks["EKS eks-tech-challenge-{env} · Kubernetes 1.34<br/>Managed node group t3.small (2–3 nós)"]
+        subgraph eks["EKS eks-tech-challenge-{env}, Kubernetes 1.34<br/>Managed node group t3.small (2 a 3 nós)"]
             subgraph sys["kube-system"]
                 lbc["aws-load-balancer-controller"]
                 ms["metrics-server"]
@@ -95,13 +95,13 @@ flowchart TB
                 nlbMp["Service mailpit-nlb<br/>NLB :8025"]
                 app["tech-challenge-ms"]
                 mp["mailpit"]
-                hpa["HPA 1–2 · CPU 70%"]
+                hpa["HPA 1 a 2, CPU 70%"]
                 cfg["ConfigMap + Secret"]
             end
         end
 
         ecr["ECR<br/>app"]
-        pg[("RDS PostgreSQL 16<br/>privado · SG clients")]
+        pg[("RDS PostgreSQL 16<br/>privado, SG clients")]
         sm["Secrets Manager<br/>credenciais do RDS"]
         asg["Auto Scaling Group<br/>do node group"]
         s3["S3 g52-terraform-state-dev"]
@@ -128,9 +128,9 @@ flowchart TB
 
 | Recurso | Provisionado por | Descrição |
 |---|---|---|
-| Cluster EKS + managed node group (`t3.small`, 2–3 nós) | Terraform (`g52-infra-eks-tech-challenge`) | Compute do cluster |
+| Cluster EKS + managed node group (`t3.small`, 2 a 3 nós) | Terraform (`g52-infra-eks-tech-challenge`) | Compute do cluster |
 | Repositório ECR da app | Terraform (`g52-infra-eks-tech-challenge`) | Imagens Docker publicadas pelo pipeline deste repositório |
-| IAM Role (IRSA) + AWS Load Balancer Controller | Terraform (`g52-infra-eks-tech-challenge`) | Cria uma NLB para cada `Service type: LoadBalancer` (`k8s/service.yaml`, `k8s/mailpit.yaml`) — uma NLB por componente, já que cada um é um Deployment/Pod independente |
+| IAM Role (IRSA) + AWS Load Balancer Controller | Terraform (`g52-infra-eks-tech-challenge`) | Cria uma NLB para cada `Service type: LoadBalancer` (`k8s/service.yaml`, `k8s/mailpit.yaml`), uma NLB por componente, já que cada um é um Deployment/Pod independente |
 | metrics-server | Terraform (`g52-infra-eks-tech-challenge`) | Necessário para o HPA calcular utilização de CPU |
 | IAM Role (IRSA) + Cluster Autoscaler | Terraform (`g52-infra-eks-tech-challenge`) | Adiciona/remove nós do node group quando há pods `Pending` (ex: 2ª réplica do HPA) |
 | Namespace, Deployments (app/MailPit), ConfigMap, Secret, Services, HPA | kubectl (`k8s/*.yaml`, deste repositório) | Recursos da aplicação em si, aplicados no cluster já provisionado |
@@ -140,15 +140,15 @@ flowchart TB
 
 ### Fluxo de deploy
 
-O fluxo de branches é `feature → develop → release → main`, com um workflow do GitHub Actions por etapa:
+O fluxo de branches é `feature -> develop -> release -> main`, com um workflow do GitHub Actions por etapa:
 
 ```mermaid
 flowchart LR
     subgraph git["Fluxo Git"]
         direction LR
-        f["push feature/**"] --> w1["Workflow 1<br/>mvn test + PR → develop"]
-        w1 --> md["Merge PR → develop"]
-        mr["Merge PR → release/vX"] --> w3["Workflow 3<br/>mvn test + PR release → main"]
+        f["push feature/**"] --> w1["Workflow 1<br/>mvn test + PR para develop"]
+        w1 --> md["Merge PR para develop"]
+        mr["Merge PR para release/vX"] --> w3["Workflow 3<br/>mvn test + PR release para main"]
     end
 
     subgraph infra["g52-infra-eks-tech-challenge"]
@@ -158,10 +158,10 @@ flowchart LR
         i3 --> i4["EKS + node group, IAM/IRSA, ECR,<br/>LB Controller, metrics-server,<br/>Cluster Autoscaler"]
     end
 
-    subgraph app["g52-app-tech-challenge · Workflow 2"]
+    subgraph app["g52-app-tech-challenge, Workflow 2"]
         direction LR
         a1["Lê .pipes.yml"] --> a2["mvn test"]
-        a2 --> a3["Build & push imagem<br/>app → ECR"]
+        a2 --> a3["Build & push imagem<br/>app no ECR"]
         a3 --> a4["lê credenciais do RDS +<br/>envsubst + kubectl apply"]
         a4 --> a5["Descobre NLBs, reaplica<br/>ConfigMap, reinicia rollout"]
         a5 --> a6["Publica URLs como<br/>GitHub Variables"]
@@ -181,7 +181,7 @@ flowchart LR
     a7 --> mr
 ```
 
-1. **1 - Build & PR** (`feature/**` → `develop`): ao dar push numa branch `feature/*`, roda os testes unitários e abre automaticamente um PR pra `develop` (se ainda não existir um aberto).
+1. **1 - Build & PR** (`feature/**` para `develop`): ao dar push numa branch `feature/*`, roda os testes unitários e abre automaticamente um PR pra `develop` (se ainda não existir um aberto).
 2. **2 - Build and Deploy** (`develop`): lê as configs do `.pipes.yml`, builda o JAR e a imagem Docker da app, publica no ECR, autentica no cluster EKS (`aws eks update-kubeconfig`) e aplica os manifestos em `k8s/` via `kubectl` (credenciais do RDS lidas do Secrets Manager e demais secrets a partir de GitHub Secrets, injetados via `envsubst`). Depois de aplicar, descobre o hostname das NLBs (app e MailPit), reaplica o `ConfigMap` com a `APP_BASE_URL` real, reinicia o rollout da app e publica as URLs como variáveis do GitHub Environment (inclusive no repositório do contrato do API Gateway). Se `destroy: true` no `.pipes.yml`, os manifestos são removidos em vez de aplicados. Ao final, cria/reaproveita uma branch `release/vX.Y.Z` com PR de `develop` pra ela.
 3. **3 - [HOM] Deploy & Promote** (`release/**`): quando o PR de `develop` pra `release/*` é mergeado, faz o mesmo deploy no ambiente **hom** e abre automaticamente o PR de `release/*` pra `main`.
 4. **5 - [PROD] Deploy** (`main`): o merge da release na `main` faz o deploy no ambiente **prod**.
@@ -190,11 +190,11 @@ flowchart LR
 
 | Ambiente | Branch | Quando sobe | `destroy` padrão | Configuração |
 |---|---|---|---|---|
-| **dev** | `develop` | Push em `develop` | `true` (sobe só quando precisa) | `.pipes.yml` → `environments.dev` (cluster `eks-tech-challenge-dev`) |
-| **hom** | `release/*` | Merge do PR `develop` → `release/*` | `false` (fica no ar) | `.pipes.yml` → `environments.hom` (cluster `eks-tech-challenge-hom`) |
-| **prod** | `main` | Merge do PR `release/*` → `main` | `true` (ligado só para demonstração) | `.pipes.yml` → `environments.prod` (cluster `eks-tech-challenge-prod`) |
+| **dev** | `develop` | Push em `develop` | `true` (sobe só quando precisa) | `.pipes.yml`, em `environments.dev` (cluster `eks-tech-challenge-dev`) |
+| **hom** | `release/*` | Merge do PR `develop` para `release/*` | `false` (fica no ar) | `.pipes.yml`, em `environments.hom` (cluster `eks-tech-challenge-hom`) |
+| **prod** | `main` | Merge do PR `release/*` para `main` | `true` (ligado só para demonstração) | `.pipes.yml`, em `environments.prod` (cluster `eks-tech-challenge-prod`) |
 
-O deploy fica no workflow reutilizável `deploy.yml`, chamado pelos três gatilhos com o ambiente como parâmetro. Cada ambiente usa o ambiente de mesmo nome no GitHub (`Settings → Environments`), com a variável `AWS_ACCOUNT_ID` e os secrets `MAIL_PASSWORD`, `APPROVAL_SECRET` e `VARIABLES_PAT`. O state do Terraform fica no bucket `g52-terraform-state-dev-<account>`, na chave `<ambiente>/...`.
+O deploy fica no workflow reutilizável `deploy.yml`, chamado pelos três gatilhos com o ambiente como parâmetro. Cada ambiente usa o ambiente de mesmo nome no GitHub (`Settings -> Environments`), com a variável `AWS_ACCOUNT_ID` e os secrets `MAIL_PASSWORD`, `APPROVAL_SECRET` e `VARIABLES_PAT`. O state do Terraform fica no bucket `g52-terraform-state-dev-<account>`, na chave `<ambiente>/...`.
 
 A branch `main` é protegida: não aceita push direto, e o merge só acontece por Pull Request.
 
@@ -263,7 +263,7 @@ O MailPit do ambiente dev é acessado através do API Gateway (`g52-api-tech-cha
 
 `https://<api-id>.execute-api.us-east-1.amazonaws.com/<ambiente>/mailpit` (o `<api-id>` muda se o `g52-infra-gateway-tech-challenge` recriar a API; o atual está no console do API Gateway ou em `aws apigateway get-rest-apis`)
 
-O container do MailPit roda com `MP_WEBROOT=dev/mailpit` (`k8s/mailpit.yaml`), fazendo a UI e a API dele responderem sob esse prefixo, o mesmo caminho exposto pelo Gateway. Por isso, acessar o MailPit direto pela sua NLB (porta 8025) exige o mesmo sufixo: `http://<MAILPIT_HOSTNAME>:8025/dev/mailpit/`. O hostname muda a cada recriação e está sempre publicado na variável de repositório `MAILPIT_HOSTNAME` (aba `Variables` do ambiente `dev`, GitHub Actions) — cada componente (app, MailPit) tem sua própria NLB e sua própria variável de hostname (`APP_HOSTNAME`, `MAILPIT_HOSTNAME`).
+O container do MailPit roda com `MP_WEBROOT=dev/mailpit` (`k8s/mailpit.yaml`), fazendo a UI e a API dele responderem sob esse prefixo, o mesmo caminho exposto pelo Gateway. Por isso, acessar o MailPit direto pela sua NLB (porta 8025) exige o mesmo sufixo: `http://<MAILPIT_HOSTNAME>:8025/dev/mailpit/`. O hostname muda a cada recriação e está sempre publicado na variável de repositório `MAILPIT_HOSTNAME` (aba `Variables` do ambiente `dev`, GitHub Actions). Cada componente (app, MailPit) tem sua própria NLB e sua própria variável de hostname (`APP_HOSTNAME`, `MAILPIT_HOSTNAME`).
 
 ### Deploy em Kubernetes
 
@@ -289,7 +289,7 @@ Pré-requisitos: um cluster EKS já provisionado (ver seção [Provisionamento d
    export DB_USERNAME=$(echo "$SECRET" | jq -r .username) DB_PASSWORD=$(echo "$SECRET" | jq -r .password)
    ```
 
-   Em CI, esses valores não ficam hardcoded em lugar nenhum do repositório: `APP_IMAGE` e `JWT_JWK_SET_URI` são resolvidos a partir do `.pipes.yml` (e da tag de imagem gerada no pipeline), as credenciais do banco vêm do secret do RDS (`db_secret_name` no `.pipes.yml`), e os demais (`MAIL_PASSWORD`, `APPROVAL_SECRET`) vêm dos **GitHub Secrets** do ambiente `dev` deste repositório (`Settings → Environments → dev → Environment secrets`). Para rodar esse passo manualmente fora do pipeline, defina esses mesmos valores localmente (ex.: exportando-os a partir de um cofre próprio), sem copiar os valores reais para arquivos versionados.
+   Em CI, esses valores não ficam hardcoded em lugar nenhum do repositório: `APP_IMAGE` e `JWT_JWK_SET_URI` são resolvidos a partir do `.pipes.yml` (e da tag de imagem gerada no pipeline), as credenciais do banco vêm do secret do RDS (`db_secret_name` no `.pipes.yml`), e os demais (`MAIL_PASSWORD`, `APPROVAL_SECRET`) vêm dos **GitHub Secrets** do ambiente `dev` deste repositório (`Settings -> Environments -> dev -> Environment secrets`). Para rodar esse passo manualmente fora do pipeline, defina esses mesmos valores localmente (ex.: exportando-os a partir de um cofre próprio), sem copiar os valores reais para arquivos versionados.
 
 3. Renderize e aplique os manifestos. O `Deployment` da app tem um `initContainer` que espera o RDS responder na porta 5432; o MailPit é independente da app:
 
@@ -311,7 +311,7 @@ Pré-requisitos: um cluster EKS já provisionado (ver seção [Provisionamento d
    kubectl rollout status deployment/mailpit -n tech-challenge --timeout=300s
    ```
 
-4. Descubra o hostname público de cada NLB (app e MailPit — cada componente tem a sua), atualize `APP_BASE_URL` no `ConfigMap` e reinicie o rollout da app:
+4. Descubra o hostname público de cada NLB (app e MailPit, cada componente tem a sua), atualize `APP_BASE_URL` no `ConfigMap` e reinicie o rollout da app:
 
    ```bash
    kubectl get svc tech-challenge-nlb -n tech-challenge -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'  # app
@@ -366,17 +366,17 @@ terraform destroy -var-file=inventories/dev/terraform.tfvars
 
 Principais variáveis (`inventories/dev/terraform.tfvars`): `cluster_name`, `kubernetes_version`, `aws_region`, `environment`, `app_namespace`, `subnet_ids`, `console_user_arn` e `destroy` (quando `true`, o pipeline roda `terraform destroy` em vez de `apply`).
 
-Assim como neste repositório, o provisionamento é automatizado por um pipeline próprio (`2 - [DEV] Build and Deploy` em `g52-infra-eks-tech-challenge`), seguindo o mesmo fluxo `feature → develop → release → main` e autenticação via OIDC.
+Assim como neste repositório, o provisionamento é automatizado por um pipeline próprio (`2 - [DEV] Build and Deploy` em `g52-infra-eks-tech-challenge`), seguindo o mesmo fluxo `feature -> develop -> release -> main` e autenticação via OIDC.
 
 ## Stack e arquitetura
 
 - **Java 21** e **Spring Boot**, com Maven como gerenciador de build (`app/pom.xml`)
-- **Spring Data JPA** com banco **PostgreSQL** (container `postgres` no `docker-compose.yml` localmente, **Amazon RDS** no ambiente da AWS), schema e dados de exemplo versionados via **Flyway** — o H2 em memória segue sendo usado apenas pelos testes automatizados
+- **Spring Data JPA** com banco **PostgreSQL** (container `postgres` no `docker-compose.yml` localmente, **Amazon RDS** no ambiente da AWS), schema e dados de exemplo versionados via **Flyway**. O H2 em memória segue sendo usado apenas pelos testes automatizados
 - **Spring Security + OAuth2 Resource Server**, validando os JWTs emitidos pela **Lambda de autenticação** (JWKS, emissor `g52-lambda-auth`, audiência `tech-challenge-api`), com autorização por role (`ADMIN` / `CLIENTE`)
 - **Spring Mail**, com **MailPit** como servidor SMTP de desenvolvimento
 - Geração de PDF via **openhtmltopdf**
 - Observabilidade via **New Relic** (agente Java 9.5.0, logs JSON em formato ECS, eventos customizados com a `newrelic-api`) e **Actuator** (`/actuator/health`)
-- Código organizado em camadas seguindo princípios de Clean Architecture: `controller` → `service` → `gateway` (interface + implementação) → `gateway/database` (entidades JPA e repositórios), com `dto`s de request/response e `domain` representando as entidades de negócio
+- Código organizado em camadas seguindo princípios de Clean Architecture: `controller`, `service`, `gateway` (interface + implementação), `gateway/database` (entidades JPA e repositórios), com `dto`s de request/response e `domain` representando as entidades de negócio
 
 ## Recursos da API
 
@@ -401,12 +401,12 @@ Os perfis de configuração ficam em `app/src/main/resources`:
 Ambos os perfis não-teste (`local` e `docker`) usam Postgres, com o schema e os dados de exemplo geridos por **Flyway** (`app/src/main/resources/db/migration/`) em vez de `hibernate.ddl-auto` ou `data.sql`:
 
 - `V1__create_schema.sql`: DDL de todas as tabelas (equivalente ao schema que o Hibernate criava automaticamente antes)
-- `V2__seed_data.sql`: dados de exemplo (marcas, modelos, clientes, veículos, peças/insumos, serviços) — mesmo conteúdo que existia em `data.sql`
-- `V3__revisao_modelo.sql`: revisão do modelo na Fase 3 — coluna `clientes.ativo` (status usado pela autenticação por CPF), constraints de integridade, índices nas FKs e remoção de índices duplicados
+- `V2__seed_data.sql`: dados de exemplo (marcas, modelos, clientes, veículos, peças/insumos, serviços), com o mesmo conteúdo que existia em `data.sql`
+- `V3__revisao_modelo.sql`: revisão do modelo na Fase 3: coluna `clientes.ativo` (status usado pela autenticação por CPF), constraints de integridade, índices nas FKs e remoção de índices duplicados
 
 O diagrama ER, a explicação dos relacionamentos e a justificativa da escolha do banco estão em [`g52-infra-rds-tech-challenge/docs/modelo-de-dados.md`](https://github.com/Teplotax/g52-infra-rds-tech-challenge/blob/main/docs/modelo-de-dados.md).
 
-`spring.jpa.hibernate.ddl-auto` é `none` nesses dois perfis (Flyway é o dono exclusivo do schema) e `spring.flyway.enabled` é `true`. Por padrão (`application.yaml`) o Flyway fica **desabilitado**, para nunca rodar contra o H2 embarcado usado quando nenhum profile está ativo. Como o Flyway guarda o histórico de migrações aplicadas (tabela `flyway_schema_history`), cada migração roda uma única vez por banco — reiniciar o pod não tenta reinserir os dados de exemplo nem quebra com erro de chave duplicada.
+`spring.jpa.hibernate.ddl-auto` é `none` nesses dois perfis (Flyway é o dono exclusivo do schema) e `spring.flyway.enabled` é `true`. Por padrão (`application.yaml`) o Flyway fica **desabilitado**, para nunca rodar contra o H2 embarcado usado quando nenhum profile está ativo. Como o Flyway guarda o histórico de migrações aplicadas (tabela `flyway_schema_history`), cada migração roda uma única vez por banco. Reiniciar o pod não tenta reinserir os dados de exemplo nem quebra com erro de chave duplicada.
 
 Principais variáveis de ambiente usadas no `docker-compose.yml`: `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USERNAME`, `DB_PASSWORD`, `MAIL_HOST`, `MAIL_PORT`, `APPROVAL_SECRET`, `APP_BASE_URL`, `APPROVAL_TTL_MINUTES` e `AUTH_ENABLED`. No cluster, a validação do JWT usa `JWT_JWK_SET_URI`, `JWT_ISSUER` e `JWT_AUDIENCE`. No cluster Kubernetes, a configuração não sensível (incluindo `DB_HOST`/`DB_PORT`/`DB_NAME`/`DB_USERNAME`) fica em `k8s/configmap.yaml`, com os valores do banco preenchidos pelo pipeline a partir do secret do RDS. As credenciais (senha do banco, senha de e-mail, segredo de aprovação) ficam em `k8s/secret.yaml`, populado em runtime pelo pipeline de deploy.
 
@@ -428,9 +428,9 @@ Principais variáveis de ambiente usadas no `docker-compose.yml`: `DB_HOST`, `DB
 
 Aqui vou precisar me justificar pelo exagero. IaC está no meu plano de desenvolvimento pessoal e não quis perder a chance de exercitar o skill de subir e destruir infra de forma automatizada. Então montei um "esqueleto" de pipeline pra orquestrar build, deploy e PRs automáticas entre as branches. Não está otimizado, tem bastante o que melhorar, mas como ficou fora do escopo dos entregáveis assumi que poderia ter alguns débitos técnicos por aqui.
 
-O fluxo de branches é `feature → develop → release → main`, e cada etapa tem seu próprio workflow (ver detalhes em [Fluxo de deploy](#fluxo-de-deploy)):
+O fluxo de branches é `feature -> develop -> release -> main`, e cada etapa tem seu próprio workflow (ver detalhes em [Fluxo de deploy](#fluxo-de-deploy)):
 
-- **1 - Build & PR** (`feature/**` → `develop`): ao dar push numa branch `feature/*`, abre automaticamente um PR pra `develop` (se ainda não existir um aberto).
+- **1 - Build & PR** (`feature/**` para `develop`): ao dar push numa branch `feature/*`, abre automaticamente um PR pra `develop` (se ainda não existir um aberto).
 - **2 - Build and Deploy** (`develop`): o mais "pesado". Lê configs do `.pipes.yml`, builda o JAR, builda e sobe as imagens Docker pra ECR, autentica no cluster EKS, aplica os manifestos em `k8s/` via `kubectl` (ou os remove, se `destroy: true`) e, no final, cria/reaproveita uma branch `release/vX.Y.Z` com PR de `develop` pra ela.
 - **3 - [HOM] Deploy & Promote** (`release/**`): quando o PR de `develop` pra `release/*` é mergeado, faz o deploy em **hom** e abre automaticamente o PR de `release/*` pra `main`.
 - **5 - [PROD] Deploy** (`main`): o merge na `main` faz o deploy em **prod**.
