@@ -12,7 +12,7 @@ Cada microsserviço precisa de infraestrutura e deploy próprios em Kubernetes. 
 - Os três serviços rodam no cluster `eks-tech-challenge-{env}` que já existe, cada um no seu namespace (`os`, `billing`, `execution`), com service account, role IRSA, ConfigMap, Secret, HPA e Ingress próprios.
 - Cada serviço declara o seu `Ingress` no próprio repositório. O AWS Load Balancer Controller, que já está no cluster, agrupa os três num único ALB pela anotação `alb.ingress.kubernetes.io/group.name: g52-{env}`.
 - O API Gateway encaminha cada rota para o ALB, e o ALB separa por caminho. O contrato passa a usar a stage variable `albHost` no lugar de `appHost`.
-- O `g52-infra-eks-tech-challenge` cria os namespaces e as roles IRSA. Cada serviço cria as suas filas e o seu banco.
+- Cada serviço cria no próprio repositório o que é dele: namespace e manifestos no deploy, e pelo Terraform a role IRSA, o repositório ECR, a fila de entrada e o banco. O `g52-infra-eks-tech-challenge` só mantém o cluster, o AWS Load Balancer Controller e o node group, que passa a ir até 4 nós `t3.small` para comportar os três serviços.
 
 ## Consequências
 

@@ -113,7 +113,7 @@ flowchart LR
 | Billing Service | `g52-billing-service-tech-challenge` | Orçamento, aprovação, cobrança, estorno e nota fiscal, com banco PostgreSQL próprio |
 | Execution Service | `g52-execution-service-tech-challenge` | Catálogo, estoque, reservas, diagnóstico e fila de execução, com tabelas DynamoDB próprias |
 | Banco do OS Service | `g52-infra-rds-tech-challenge` | RDS PostgreSQL que já existia na Fase 3, agora exclusivo do OS Service |
-| Cluster Kubernetes | `g52-infra-eks-tech-challenge` | EKS, ALB compartilhado, namespaces, roles IRSA, New Relic (dashboards e alertas) |
+| Cluster Kubernetes | `g52-infra-eks-tech-challenge` | EKS, AWS Load Balancer Controller (ALB compartilhado), New Relic (dashboards e alertas) |
 | API Gateway | `g52-infra-gateway-tech-challenge` | REST API única, compartilhada pelos três ambientes |
 | Contrato OpenAPI | `g52-api-tech-challenge-v1-ext` | Rotas de cada serviço, webhook e stage variables |
 | Autenticação | `g52-lambda-tech-challenge` | Emissão e validação dos JWT, e projeção de clientes |
