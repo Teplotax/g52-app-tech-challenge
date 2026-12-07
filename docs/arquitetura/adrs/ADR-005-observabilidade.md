@@ -1,4 +1,4 @@
-# ADR-005 — Observabilidade com New Relic
+# ADR-005: Observabilidade com New Relic
 
 - **Status:** Aceita
 - **Data:** 2026-10
