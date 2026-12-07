@@ -83,11 +83,11 @@ Origem no monolito: `ServicoController`, `PecaController`, `InsumoController`, `
 
 | Tabela | Chave | Índices | Uso |
 |---|---|---|---|
-| `catalogo` | `pk` = `SERVICO#{id}`, `PECA#{sku}` ou `INSUMO#{sku}`; `sk` = `DADOS` ou `APLICACAO#{modeloId}#{anoInicio}` | GSI por tipo de peça ou insumo; GSI por modelo | Catálogo, preço, estoque e estoque reservado no item `DADOS` |
-| `execucoes` | `pk` = `OS#{osId}`; `sk` = `DADOS`, `ITEM#{sku}` ou `RESERVA#{sku}` | GSI por status, para a fila | Diagnóstico, itens, reservas e andamento |
-| `mensagens` | `pk` = `MSG#{messageId}` | TTL de 7 dias | Deduplicação no consumo e outbox |
+| `catalogo` | `pk` = `SERVICO#{id}`, `PECA#{sku}`, `INSUMO#{sku}` ou `EAN#{ean}`; `sk` = `DADOS` ou `APLICACAO#{modeloId}#{anoInicio}` | GSI por tipo de peça ou insumo; GSI por modelo | Catálogo e preço; estoque, reservado e disponível no item `DADOS` |
+| `execucoes` | `pk` = `OS#{osId}`; `sk` = `DADOS` ou `RESERVA#{tipo}#{sku}` | GSI por status, para a fila | Andamento, diagnóstico e itens no `DADOS`; uma linha por item reservado |
+| `mensagens` | `pk` = `MSG#{messageId}` | GSI das pendentes de envio; TTL de 7 dias | Deduplicação no consumo e outbox |
 
-A reserva de várias peças é uma única `TransactWriteItems`, com condição `estoque - reservado >= quantidade` em cada item. Ou reserva tudo, ou nada.
+A reserva de várias peças é uma única `TransactWriteItems`, com condição `disponivel >= quantidade` em cada item (`disponivel` é gravado junto com `estoque` e `reservado`, porque a condição do DynamoDB não faz conta). Ou reserva tudo, ou nada.
 
 ## Dados compartilhados por cópia
 
