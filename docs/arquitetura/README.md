@@ -1,91 +1,121 @@
-# Arquitetura — G52 Tech Challenge (Fase 3)
+# Arquitetura do G52 Tech Challenge (Fase 4)
 
-Documentação arquitetural da solução: visão de componentes, fluxos principais e o registro das decisões técnicas.
+Na Fase 4, a oficina passa a operar com várias filiais e a aplicação é dividida em três microsserviços. Cada um tem repositório, infraestrutura e banco próprios. A ordem de serviço atravessa os três serviços em uma saga orquestrada, com compensação quando alguma etapa falha.
 
 | Documento | Conteúdo |
 |---|---|
-| [Diagrama de componentes](#diagrama-de-componentes) | Nuvem, APIs, banco e monitoramento (abaixo) |
-| [Diagramas de sequência](sequencias.md) | Autenticação (CPF e `client_credentials`) e abertura de ordem de serviço |
-| [RFCs](rfcs/) | Propostas técnicas discutidas: nuvem, banco de dados e estratégia de autenticação |
-| [ADRs](adrs/) | Decisões arquiteturais permanentes: comunicação, HPA, ambientes, segredos, observabilidade e autorização |
-| [Modelo de dados](https://github.com/Teplotax/g52-infra-rds-tech-challenge/blob/main/docs/modelo-de-dados.md) | Justificativa do banco, diagrama ER, relacionamentos e ajustes no modelo (repositório `g52-infra-rds-tech-challenge`) |
+| [Diagrama geral](#diagrama-geral) | Serviços, bancos, filas, Gateway e observabilidade (abaixo) |
+| [Microsserviços](microsservicos.md) | Responsabilidades, donos dos dados, APIs e origem de cada parte no monolito |
+| [Saga da ordem de serviço](saga.md) | Estados, passos, compensações, timeouts e diagramas de sequência |
+| [Mensagens](mensagens.md) | Filas, envelope, catálogo de comandos e respostas, idempotência, outbox e DLQ |
+| [RFCs](rfcs/) | Propostas discutidas: nuvem, banco, autenticação, estratégia da saga e mensageria |
+| [ADRs](adrs/) | Decisões vigentes da Fase 3 e da Fase 4 |
+| [Arquitetura da Fase 3](fase-3.md) | Monolito entregue na fase anterior, mantido como histórico |
 
 ## Visão geral
 
-A oficina expõe uma API REST de gestão de ordens de serviço (OS). Toda chamada externa entra pelo **API Gateway**:
+- **OS Service**: dono do cliente, do veículo e da ordem de serviço, e orquestrador da saga. Usa PostgreSQL.
+- **Billing Service**: gera o orçamento, recebe a aprovação do cliente e cobra pelo Mercado Pago. Usa PostgreSQL.
+- **Execution Service**: dono do catálogo, do estoque e da fila de execução da oficina. Usa DynamoDB.
+- Entre os serviços, a comunicação é assíncrona: o orquestrador envia comandos para a fila de cada serviço e recebe as respostas na própria fila (Amazon SQS). Nenhum serviço lê o banco de outro. O que um serviço precisa saber do outro chega no corpo das mensagens.
+- O cliente e a equipe usam REST síncrono pelo **API Gateway**, que valida o JWT com o **Lambda Authorizer** e encaminha cada rota para o serviço dono.
+- A **Lambda de autenticação** deixa de ler o banco do OS Service. Ela consulta uma projeção própria de clientes em DynamoDB, alimentada por eventos do OS Service.
+- Os três serviços rodam no mesmo cluster **EKS**, cada um no seu namespace, atrás de um único ALB.
+- A observabilidade continua no **New Relic**, agora com trace distribuído atravessando as filas.
 
-- `POST /auth` e `POST /auth/token` vão para a **Lambda de autenticação**, que valida o cliente (CPF) ou a credencial da equipe (`client_credentials`) e emite um JWT.
-- As demais rotas passam pelo **Lambda Authorizer**, que valida o JWT e a role, e são encaminhadas para a **aplicação Spring Boot** no **EKS**, que persiste no **RDS PostgreSQL**.
-- **New Relic** recebe APM, logs, métricas do cluster e da AWS, e concentra dashboards, alertas e o monitor de uptime.
-- Tudo é provisionado com **Terraform** e publicado por **GitHub Actions** em três ambientes (`dev`, `hom`, `prod`).
-
-## Diagrama de componentes
+## Diagrama geral
 
 ```mermaid
 flowchart LR
-    cliente(["Cliente da oficina<br/>(token por CPF)"])
+    cliente(["Cliente<br/>(token por CPF)"])
     equipe(["Equipe da oficina<br/>(client_credentials)"])
+    mp(["Mercado Pago"])
 
     subgraph aws["AWS us-east-1"]
-        subgraph apigw["API Gateway REST — api-g52-tech-challenge-v1<br/>stages /dev /hom /prod"]
-            rotasAuth["/auth · /auth/token · JWKS"]
-            rotasApp["Rotas da API<br/>/ordensDeServico, /clientes, ..."]
-            health["/health"]
+        subgraph apigw["API Gateway REST api-g52-tech-challenge-v1<br/>stages dev, hom e prod"]
+            rotasAuth["/auth e /auth/token"]
+            rotasApi["Rotas da API"]
+            webhook["/webhooks/mercadopago<br/>(sem authorizer)"]
         end
 
-        authz["Lambda Authorizer<br/>g52-lambda-auth-{env}-authorizer"]
-        auth["Lambda de autenticação<br/>g52-lambda-auth-{env}<br/>Python 3.12"]
+        authz["Lambda Authorizer"]
+        auth["Lambda de autenticação"]
+        projecao[("DynamoDB<br/>clientes-auth")]
 
-        subgraph vpc["VPC"]
-            subgraph eks["EKS eks-tech-challenge-{env}"]
-                nlb["NLB"]
-                app["tech-challenge-ms<br/>Spring Boot · HPA 1–2"]
-                mailpit["MailPit (SMTP)"]
-                nr_k8s["nri-bundle<br/>(New Relic)"]
+        subgraph eks["EKS eks-tech-challenge-{env}"]
+            alb["ALB único<br/>(IngressGroup)"]
+            subgraph nsOs["namespace os"]
+                os["OS Service<br/>orquestrador da saga"]
             end
-            rds[("RDS PostgreSQL 16<br/>g52-rds-tech-challenge-{env}")]
+            subgraph nsBilling["namespace billing"]
+                billing["Billing Service"]
+            end
+            subgraph nsExec["namespace execution"]
+                exec["Execution Service"]
+            end
+            mailpit["MailPit (SMTP)"]
         end
 
-        sm["Secrets Manager<br/>credenciais do RDS<br/>client_secret admin"]
-        cw["CloudWatch<br/>métricas e logs"]
+        subgraph filas["Amazon SQS (cada fila com DLQ)"]
+            qOs[["os-saga-replies"]]
+            qBilling[["billing-commands"]]
+            qExec[["execution-commands"]]
+            qAuth[["auth-clientes"]]
+        end
+
+        rdsOs[("RDS PostgreSQL<br/>OS")]
+        rdsBilling[("RDS PostgreSQL<br/>Billing")]
+        ddbExec[("DynamoDB<br/>catálogo, estoque e execução")]
     end
 
-    subgraph nr["New Relic"]
-        apm["APM + Logs"]
-        k8sView["Kubernetes"]
-        awsInt["Integração AWS<br/>(API Polling)"]
-        dash["Dashboards · Alertas<br/>Monitor de uptime"]
-    end
+    nr["New Relic<br/>APM, traces, logs,<br/>dashboards e alertas"]
 
-    gha["GitHub Actions<br/>Terraform + kubectl"]
+    cliente --> apigw
+    equipe --> apigw
+    rotasAuth --> auth
+    rotasApi -- "valida JWT e role" --> authz
+    rotasApi --> alb
+    webhook --> alb
+    alb --> os
+    alb --> billing
+    alb --> exec
 
-    cliente -- HTTPS --> apigw
-    equipe -- HTTPS --> apigw
-    rotasAuth -- "AWS_PROXY" --> auth
-    rotasApp -- "valida JWT e role" --> authz
-    rotasApp -- "HTTP_PROXY" --> nlb
-    health -- "HTTP_PROXY" --> nlb
-    nlb --> app
-    app -- "JDBC (TLS)" --> rds
-    app -- SMTP --> mailpit
-    auth -- "SQL (TLS)" --> rds
-    app -. "JWKS (cache)" .-> rotasAuth
+    os --> rdsOs
+    billing --> rdsBilling
+    exec --> ddbExec
+    auth --> projecao
 
-    app -. "agente Java" .-> apm
-    nr_k8s -. métricas .-> k8sView
-    cw -. polling .-> awsInt
-    dash -. "ping a cada 5 min" .-> health
+    os -- comandos --> qBilling
+    os -- comandos --> qExec
+    os -- "eventos de cliente" --> qAuth
+    billing -- respostas --> qOs
+    exec -- respostas --> qOs
+    qBilling --> billing
+    qExec --> exec
+    qOs --> os
+    qAuth --> auth
 
-    gha -. deploy .-> aws
-    sm -. "lido no deploy" .-> gha
+    billing -- "cobrança, consulta e estorno" --> mp
+    mp -- "notificação de pagamento" --> webhook
+    billing -- "orçamento e nota fiscal" --> mailpit
+    exec -- "pedido de aquisição" --> mailpit
+
+    os -.-> nr
+    billing -.-> nr
+    exec -.-> nr
 ```
+
+## Repositórios
 
 | Componente | Repositório | Responsabilidade |
 |---|---|---|
-| API Gateway (REST API e role de logs da conta) | `g52-infra-gateway-tech-challenge` | API única, compartilhada pelos três ambientes |
-| Contrato OpenAPI e stages | `g52-api-tech-challenge-v1-ext` | Rotas, integrações e *stage variables* de cada ambiente |
-| Lambda de autenticação e Authorizer | `g52-lambda-tech-challenge` | Emissão (CPF e `client_credentials`) e validação dos JWT |
-| Cluster Kubernetes | `g52-infra-eks-tech-challenge` | EKS, autoscaling, ECR, New Relic (Kubernetes, dashboards e alertas) |
-| Banco de dados | `g52-infra-rds-tech-challenge` | RDS PostgreSQL, SG de clientes e credenciais |
-| Aplicação | `g52-app-tech-challenge` | API Spring Boot, manifestos Kubernetes e migrations Flyway |
+| OS Service | `g52-os-service-tech-challenge` | Clientes, veículos, marcas e modelos, ordens de serviço, histórico e orquestração da saga |
+| Billing Service | `g52-billing-service-tech-challenge` | Orçamento, aprovação, cobrança, estorno e nota fiscal, com banco PostgreSQL próprio |
+| Execution Service | `g52-execution-service-tech-challenge` | Catálogo, estoque, reservas, diagnóstico e fila de execução, com tabelas DynamoDB próprias |
+| Banco do OS Service | `g52-infra-rds-tech-challenge` | RDS PostgreSQL que já existia na Fase 3, agora exclusivo do OS Service |
+| Cluster Kubernetes | `g52-infra-eks-tech-challenge` | EKS, AWS Load Balancer Controller (ALB compartilhado), New Relic (dashboards e alertas) |
+| API Gateway | `g52-infra-gateway-tech-challenge` | REST API única, compartilhada pelos três ambientes |
+| Contrato OpenAPI | `g52-api-tech-challenge-v1-ext` | Rotas de cada serviço, webhook e stage variables |
+| Autenticação | `g52-lambda-tech-challenge` | Emissão e validação dos JWT, e projeção de clientes |
 | Documentação da API | `doc-api-g52-tech-challenge-v1` | Swagger publicado no GitHub Pages |
+| Monolito da Fase 3 | `g52-app-tech-challenge` | Origem do código dos três serviços; desativado na H11 |
