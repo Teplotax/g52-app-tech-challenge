@@ -1,4 +1,4 @@
-# RFC-001 — Escolha da nuvem
+# RFC-001: Escolha da nuvem
 
 - **Status:** Aceita
 - **Autores:** Grupo 52
