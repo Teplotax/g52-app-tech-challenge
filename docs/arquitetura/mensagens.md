@@ -58,8 +58,8 @@ Respostas iniciadas pelo mecânico ou por compras, sem comando antes: `Diagnosti
 
 | Comando | Payload | Respostas |
 |---|---|---|
-| `GerarOrcamento` | `cliente` (nome, e-mail, documento), `veiculo`, `itens` do diagnóstico | `OrcamentoGerado` (total) |
-| `CriarCobranca` | `valor`, `servicos` aprovados | `CobrancaCriada` (link de pagamento) ou `CobrancaFalhou` |
+| `GerarOrcamento` | `cliente` (nome, e-mail, documento), `veiculo` (placa, modelo, ano), `servicos` e `precoHora` repassados do `DiagnosticoConcluido` | `OrcamentoGerado` (total e serviços) |
+| `CriarCobranca` | `valor` (sem ele, o total aprovado), `servicos` aprovados | `CobrancaCriada` (link de pagamento) ou `CobrancaFalhou` |
 | `EmitirNotaFiscal` | nenhum | `NotaFiscalEmitida` |
 | `CancelarOrcamento` (compensação) | `motivo` | `OrcamentoCancelado` |
 | `CancelarCobranca` (compensação) | `motivo` | `CobrancaCancelada`, ou `PagamentoEstornado` se o pagamento já tinha sido aprovado |
