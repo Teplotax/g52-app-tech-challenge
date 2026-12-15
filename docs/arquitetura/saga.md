@@ -45,6 +45,8 @@ Regras:
 - Depois de 5 tentativas, a mensagem vai para a DLQ e a saga fica em FALHA_COMPENSACAO. Um alerta no New Relic avisa a equipe, e a mensagem é reprocessada pelo redrive da DLQ depois da correção.
 - **Corrida entre pagamento e cancelamento.** Se a confirmação do Mercado Pago chegar depois que a compensação começou, o Billing estorna o pagamento ao receber o `CancelarCobranca`. O cliente nunca fica cobrado por uma OS cancelada.
 - Ações tardias são rejeitadas. Uma aprovação de orçamento cancelado, por exemplo, recebe 409.
+- O cancelamento pela equipe responde 202 enquanto a saga compensa. A OS só fica CANCELADA depois da última confirmação, e um novo pedido de cancelamento nesse meio tempo recebe 409.
+- Na falha técnica ao criar a cobrança, a cobrança não chegou a existir, então `CancelarCobranca` não entra na lista.
 
 ## Prazos
 
@@ -55,8 +57,11 @@ Um agendador no OS Service verifica a cada minuto as sagas com prazo vencido e i
 | Aprovação do orçamento | 72 horas | `SAGA_PRAZO_APROVACAO` |
 | Aquisição de peças | 5 dias | `SAGA_PRAZO_AQUISICAO` |
 | Pagamento | 24 horas | `SAGA_PRAZO_PAGAMENTO` |
+| Confirmação de cada compensação | 30 minutos | `SAGA_PRAZO_COMPENSACAO` |
 
-Em dev e hom os prazos são de poucos minutos, para a demonstração.
+Em dev e hom os prazos são de 15 minutos (10 para a compensação), para a demonstração.
+
+Compensação sem confirmação no prazo deixa a saga em FALHA_COMPENSACAO, e o agendador para de olhar para ela. Se a confirmação chegar depois, pelo redrive da DLQ, a saga volta para COMPENSANDO e segue com a próxima compensação.
 
 ## Estado da saga
 
@@ -74,7 +79,7 @@ Tabelas no banco do OS Service:
 
 | Tabela | Colunas principais |
 |---|---|
-| `saga` | `id`, `os_id`, `estado`, `passo_atual`, `prazo`, `compensacoes_pendentes`, `criado_em`, `atualizado_em`, `versao` (lock otimista) |
+| `saga` | `id`, `os_id`, `estado`, `passo_atual`, `prazo`, `compensacoes_pendentes`, `motivo` (vai em cada comando de compensação), `criado_em`, `atualizado_em`, `versao` (lock otimista) |
 | `saga_evento` | `saga_id`, `tipo` (COMANDO, RESPOSTA ou COMPENSACAO), `mensagem`, `message_id`, `payload`, `ocorrido_em` |
 
 A rota `GET /ordensDeServico/{id}/saga` devolve esse histórico, que aparece no vídeo de demonstração.
