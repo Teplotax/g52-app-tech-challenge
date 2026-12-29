@@ -1,6 +1,6 @@
 # Saga da ordem de serviço
 
-A ordem de serviço atravessa os três serviços: diagnóstico e estoque no Execution, orçamento e pagamento no Billing, e o ciclo de vida no OS Service. Não existe transação de banco que cubra os três. Por isso o fluxo é uma saga: cada passo é uma transação local, e um passo que falha dispara as compensações dos passos já feitos, na ordem inversa.
+A ordem de serviço atravessa os três serviços: diagnóstico e estoque no Execution, orçamento e pagamento no Billing, e o ciclo de vida no OS Service. Não existe transação de banco que cubra os três. Por isso o fluxo é uma saga: cada passo é uma transação local, e um passo que falha antes do fim do serviço dispara as compensações dos passos já feitos, na ordem inversa.
 
 A saga é **orquestrada**. O OS Service guarda o estado de cada saga, envia os comandos e decide o próximo passo pelas respostas. A justificativa e as alternativas estão na [RFC-004](rfcs/RFC-004-estrategia-da-saga.md).
 
@@ -13,17 +13,24 @@ A saga é **orquestrada**. O OS Service guarda o estado de cada saga, envia os c
 | 3 | `GerarOrcamento` | Billing | `OrcamentoGerado` | AGUARDANDO_APROVACAO | `CancelarOrcamento` |
 | 4 | (cliente aprova ou recusa) | Billing | `OrcamentoAprovado` | | |
 | 5 | `ReservarItens` | Execution | `ItensReservados` ou `AquisicaoNecessaria` | AGUARDANDO_AQUISICAO, quando falta peça | `LiberarReservas` |
-| 6 | `CriarCobranca` | Billing | `CobrancaCriada` | AGUARDANDO_PAGAMENTO | `CancelarCobranca` ou `EstornarPagamento` |
-| 7 | (cliente paga no Mercado Pago) | Billing | `PagamentoConfirmado` | APROVADA | |
-| 8 | `LiberarParaExecucao` | Execution | `ExecucaoEnfileirada` | APROVADA | `CancelarExecucao` |
-| 9 | (mecânico inicia) | Execution | `ExecucaoIniciada` | EM_EXECUCAO | |
-| 10 | (mecânico finaliza) | Execution | `ExecucaoFinalizada` | FINALIZADA | |
+| 6 | `LiberarParaExecucao` | Execution | `ExecucaoEnfileirada` | APROVADA | `CancelarExecucao` |
+| 7 | (mecânico inicia) | Execution | `ExecucaoIniciada` | EM_EXECUCAO | |
+| 8 | (mecânico finaliza) | Execution | `ExecucaoFinalizada` | FINALIZADA | não tem, é o ponto sem volta |
+| 9 | `CriarCobranca` | Billing | `CobrancaCriada` | AGUARDANDO_PAGAMENTO | não tem, tenta de novo |
+| 10 | (cliente paga no Mercado Pago) | Billing | `PagamentoConfirmado` | PAGA | |
 
-Com a OS finalizada, a saga termina como CONCLUIDA. A entrega do veículo é uma ação da equipe no OS Service. Ela leva a OS para ENTREGUE e envia `EmitirNotaFiscal` para o Billing. Esse comando é só reenviado em caso de falha, porque não há o que desfazer.
+Com o pagamento confirmado, a saga termina como CONCLUIDA. A entrega do veículo é uma ação da equipe no OS Service, aceita só com a OS PAGA. Ela leva a OS para ENTREGUE e envia `EmitirNotaFiscal` para o Billing. Esse comando é só reenviado em caso de falha, porque não há o que desfazer.
 
-### Por que reservar antes de cobrar
+### Por que cobrar depois da execução
 
-A reserva vem antes da cobrança para o cliente nunca pagar por um serviço sem peça. Se a peça faltar, a OS espera a aquisição antes de gerar a cobrança. Se a cobrança falhar, basta liberar a reserva, sem estornar dinheiro. O estorno só acontece quando a equipe cancela uma OS já paga.
+É como a oficina trabalha: o cliente aprova o orçamento, o serviço é feito, e o veículo é entregue depois do pagamento. O veículo na oficina é a garantia.
+
+O `ExecucaoFinalizada` é o **ponto sem volta** (pivot) da saga:
+
+- **Antes dele**, todo passo é compensável. Nenhum dinheiro entrou, então desfazer é liberar estoque e cancelar documentos, sem estorno.
+- **Depois dele**, as peças já foram usadas e não há o que desfazer. Os passos passam a ser repetíveis, e a saga só anda para a frente, até o pagamento.
+
+A reserva vem antes da execução para o mecânico nunca começar um serviço sem peça.
 
 ## Compensações
 
@@ -32,10 +39,17 @@ A reserva vem antes da cobrança para o cliente nunca pagar por um serviço sem 
 | Cliente recusa o orçamento | Passo 4 | `CancelarOrcamento`, `EncerrarDiagnostico` | CANCELADA |
 | Prazo de aprovação vencido | Passo 4 | `CancelarOrcamento`, `EncerrarDiagnostico` | CANCELADA |
 | Compras recusa a aquisição ou o prazo vence | Passo 5 | `LiberarReservas`, `CancelarOrcamento`, `EncerrarDiagnostico` | CANCELADA |
-| Pagamento recusado ou prazo vencido | Passo 7 | `CancelarCobranca`, `LiberarReservas`, `CancelarOrcamento`, `EncerrarDiagnostico` | CANCELADA |
-| Falha técnica ao criar a cobrança, depois das tentativas | Passo 6 | `LiberarReservas`, `CancelarOrcamento`, `EncerrarDiagnostico` | CANCELADA |
-| Equipe cancela antes do pagamento | Passos 1 a 7 | As compensações dos passos já concluídos, em ordem inversa | CANCELADA |
-| Equipe cancela depois do pagamento | Passos 8 a 9 | `CancelarExecucao`, `EstornarPagamento`, `LiberarReservas`, `CancelarOrcamento` | CANCELADA, depois DEVOLVIDO na entrega |
+| Equipe cancela antes da liberação | Passos 1 a 5 | As compensações dos passos já concluídos, em ordem inversa | CANCELADA |
+| Equipe cancela na fila ou durante a execução | Passos 6 e 7 | `CancelarExecucao`, `LiberarReservas`, `CancelarOrcamento` | CANCELADA, depois DEVOLVIDO na entrega |
+
+Falhas depois do serviço pronto não cancelam a OS:
+
+| Falha | O que a saga faz | Status da OS |
+|---|---|---|
+| Pagamento recusado | Registra no histórico. O link continua valendo, e o cliente tenta de novo | AGUARDANDO_PAGAMENTO |
+| Prazo de pagamento vencido | Envia outro `CriarCobranca`, e o Billing renova o link | AGUARDANDO_PAGAMENTO |
+| Falha técnica ao criar a cobrança, depois das tentativas | Espera e envia outro `CriarCobranca` | FINALIZADA |
+| Equipe pede o cancelamento | Recusa com 422 | não muda |
 
 Regras:
 
@@ -43,23 +57,23 @@ Regras:
 - Toda compensação é idempotente. Liberar uma reserva que não existe, ou cancelar um orçamento já cancelado, responde sucesso sem fazer nada.
 - Uma compensação nunca falha por regra de negócio, só por erro técnico. Nesse caso, a mensagem volta para a fila e é tentada de novo.
 - Depois de 5 tentativas, a mensagem vai para a DLQ e a saga fica em FALHA_COMPENSACAO. Um alerta no New Relic avisa a equipe, e a mensagem é reprocessada pelo redrive da DLQ depois da correção.
-- **Corrida entre pagamento e cancelamento.** Se a confirmação do Mercado Pago chegar depois que a compensação começou, o Billing estorna o pagamento ao receber o `CancelarCobranca`. O cliente nunca fica cobrado por uma OS cancelada.
+- **O cliente nunca paga duas vezes.** Antes de renovar um link vencido, o Billing confere no Mercado Pago se ele já foi pago. Se dois pagamentos da mesma OS forem aprovados, o segundo é estornado.
 - Ações tardias são rejeitadas. Uma aprovação de orçamento cancelado, por exemplo, recebe 409.
 - O cancelamento pela equipe responde 202 enquanto a saga compensa. A OS só fica CANCELADA depois da última confirmação, e um novo pedido de cancelamento nesse meio tempo recebe 409.
-- Na falha técnica ao criar a cobrança, a cobrança não chegou a existir, então `CancelarCobranca` não entra na lista.
 
 ## Prazos
 
-Um agendador no OS Service verifica a cada minuto as sagas com prazo vencido e inicia a compensação. Ele usa `SELECT ... FOR UPDATE SKIP LOCKED`, então duas réplicas não tratam a mesma saga.
+Um agendador no OS Service verifica a cada minuto as sagas com prazo vencido. Na aprovação e na aquisição ele inicia a compensação; no pagamento, pede outra cobrança. Ele usa `SELECT ... FOR UPDATE SKIP LOCKED`, então duas réplicas não tratam a mesma saga.
 
 | Espera | Prazo padrão | Variável |
 |---|---|---|
 | Aprovação do orçamento | 72 horas | `SAGA_PRAZO_APROVACAO` |
 | Aquisição de peças | 5 dias | `SAGA_PRAZO_AQUISICAO` |
 | Pagamento | 24 horas | `SAGA_PRAZO_PAGAMENTO` |
+| Nova tentativa de cobrança | 10 minutos | `SAGA_PRAZO_NOVA_COBRANCA` |
 | Confirmação de cada compensação | 30 minutos | `SAGA_PRAZO_COMPENSACAO` |
 
-Em dev e hom os prazos são de 15 minutos (10 para a compensação), para a demonstração.
+Em dev e hom, a aprovação e a aquisição têm 15 minutos e a compensação tem 10, para a demonstração.
 
 Compensação sem confirmação no prazo deixa a saga em FALHA_COMPENSACAO, e o agendador para de olhar para ela. Se a confirmação chegar depois, pelo redrive da DLQ, a saga volta para COMPENSANDO e segue com a próxima compensação.
 
@@ -71,7 +85,7 @@ O estado da saga é separado do status da OS. O status é o que o cliente vê, e
 |---|---|
 | EM_ANDAMENTO | Executando os passos |
 | COMPENSANDO | Desfazendo os passos concluídos |
-| CONCLUIDA | OS finalizada |
+| CONCLUIDA | OS paga |
 | COMPENSADA | Todas as compensações confirmadas, OS cancelada |
 | FALHA_COMPENSACAO | Uma compensação foi para a DLQ e precisa de intervenção |
 
@@ -86,7 +100,7 @@ A rota `GET /ordensDeServico/{id}/saga` devolve esse histórico, que aparece no 
 
 ## Status da OS
 
-O status AGUARDANDO_PAGAMENTO é novo na Fase 4. Os outros vêm da Fase 3.
+Os status AGUARDANDO_PAGAMENTO e PAGA são novos na Fase 4. Os outros vêm da Fase 3.
 
 ```mermaid
 stateDiagram-v2
@@ -94,19 +108,19 @@ stateDiagram-v2
     RECEBIDA --> EM_DIAGNOSTICO
     EM_DIAGNOSTICO --> AGUARDANDO_APROVACAO
     AGUARDANDO_APROVACAO --> AGUARDANDO_AQUISICAO: falta peça
-    AGUARDANDO_APROVACAO --> AGUARDANDO_PAGAMENTO: itens reservados
-    AGUARDANDO_AQUISICAO --> AGUARDANDO_PAGAMENTO: aquisição confirmada
-    AGUARDANDO_PAGAMENTO --> APROVADA: pagamento confirmado
+    AGUARDANDO_APROVACAO --> APROVADA: itens reservados
+    AGUARDANDO_AQUISICAO --> APROVADA: aquisição confirmada
     APROVADA --> EM_EXECUCAO
     EM_EXECUCAO --> FINALIZADA
-    FINALIZADA --> ENTREGUE
+    FINALIZADA --> AGUARDANDO_PAGAMENTO: cobrança criada
+    AGUARDANDO_PAGAMENTO --> PAGA: pagamento confirmado
+    PAGA --> ENTREGUE
     ENTREGUE --> [*]
 
     RECEBIDA --> CANCELADA
     EM_DIAGNOSTICO --> CANCELADA
     AGUARDANDO_APROVACAO --> CANCELADA
     AGUARDANDO_AQUISICAO --> CANCELADA
-    AGUARDANDO_PAGAMENTO --> CANCELADA
     APROVADA --> CANCELADA
     EM_EXECUCAO --> CANCELADA
     CANCELADA --> DEVOLVIDO
@@ -144,14 +158,6 @@ sequenceDiagram
     OS-)EX: ReservarItens
     EX->>EX: TransactWriteItems com condição de saldo
     EX-)OS: ItensReservados
-    OS-)BI: CriarCobranca (valor aprovado)
-    BI->>MP: cria preferência (external_reference = osId)
-    BI-)OS: CobrancaCriada (link de pagamento)
-    OS->>OS: AGUARDANDO_PAGAMENTO, prazo de pagamento
-    C->>MP: paga
-    MP->>BI: POST /webhooks/mercadopago
-    BI->>MP: GET /v1/payments/{id} (confirma o status)
-    BI-)OS: PagamentoConfirmado
     OS->>OS: APROVADA
     OS-)EX: LiberarParaExecucao
     EX-)OS: ExecucaoEnfileirada
@@ -161,7 +167,17 @@ sequenceDiagram
     E->>EX: POST /execucoes/{osId}/finalizar
     EX->>EX: baixa do estoque reservado
     EX-)OS: ExecucaoFinalizada
-    OS->>OS: FINALIZADA e saga CONCLUIDA
+    OS->>OS: FINALIZADA (ponto sem volta)
+    OS-)BI: CriarCobranca (valor aprovado)
+    BI->>MP: cria preferência (external_reference = osId)
+    BI->>C: e-mail com o link de pagamento
+    BI-)OS: CobrancaCriada (link de pagamento)
+    OS->>OS: AGUARDANDO_PAGAMENTO, prazo de pagamento
+    C->>MP: paga
+    MP->>BI: POST /webhooks/mercadopago
+    BI->>MP: GET /v1/payments/{id} (confirma o status)
+    BI-)OS: PagamentoConfirmado
+    OS->>OS: PAGA e saga CONCLUIDA
     E->>OS: POST /ordensDeServico/{id}/entregar
     OS-)BI: EmitirNotaFiscal
     OS->>OS: ENTREGUE
@@ -185,7 +201,7 @@ sequenceDiagram
         CP->>EX: POST /aquisicao/{osId}?token=...
         EX->>EX: entrada no estoque e reserva
         EX-)OS: ItensReservados
-        OS->>OS: segue para CriarCobranca
+        OS->>OS: segue para LiberarParaExecucao
     else compras recusa ou o prazo vence
         OS->>OS: saga COMPENSANDO
         OS-)EX: LiberarReservas
@@ -195,35 +211,38 @@ sequenceDiagram
     end
 ```
 
-### Pagamento recusado
+### Pagamento recusado ou vencido
 
 ```mermaid
 sequenceDiagram
     autonumber
+    actor C as Cliente
     participant OS as OS Service
-    participant EX as Execution
     participant BI as Billing
     participant MP as Mercado Pago
 
+    C->>MP: paga com um cartão sem limite
     MP->>BI: POST /webhooks/mercadopago
     BI->>MP: GET /v1/payments/{id}
     MP-->>BI: status rejected
     BI-)OS: PagamentoRecusado
-    OS->>OS: saga COMPENSANDO
-    OS-)BI: CancelarCobranca
-    BI->>BI: expira a preferência
-    BI-)OS: CobrancaCancelada
-    OS-)EX: LiberarReservas
-    EX->>EX: devolve o saldo reservado
-    EX-)OS: ReservasLiberadas
-    OS-)BI: CancelarOrcamento
-    BI-)OS: OrcamentoCancelado
-    OS-)EX: EncerrarDiagnostico
-    EX-)OS: DiagnosticoEncerrado
-    OS->>OS: CANCELADA e saga COMPENSADA
+    OS->>OS: fica no histórico, a OS segue AGUARDANDO_PAGAMENTO
+    alt cliente tenta de novo no mesmo link
+        C->>MP: paga
+        MP->>BI: POST /webhooks/mercadopago
+        BI-)OS: PagamentoConfirmado
+        OS->>OS: PAGA e saga CONCLUIDA
+    else o prazo de pagamento vence
+        OS-)BI: CriarCobranca
+        BI->>MP: confere se o link antigo foi pago
+        BI->>MP: cria outra preferência
+        BI->>C: e-mail com o link novo
+        BI-)OS: CobrancaCriada
+        OS->>OS: novo prazo de pagamento
+    end
 ```
 
-### Cancelamento depois do pagamento
+### Cancelamento durante a execução
 
 ```mermaid
 sequenceDiagram
@@ -232,17 +251,14 @@ sequenceDiagram
     participant OS as OS Service
     participant EX as Execution
     participant BI as Billing
-    participant MP as Mercado Pago
 
     E->>OS: POST /ordensDeServico/{id}/cancelar
     OS->>OS: saga COMPENSANDO
     OS-)EX: CancelarExecucao
-    EX->>EX: tira da fila
+    EX->>EX: tira da fila ou interrompe
     EX-)OS: ExecucaoCancelada
-    OS-)BI: EstornarPagamento
-    BI->>MP: POST /v1/payments/{id}/refunds
-    BI-)OS: PagamentoEstornado
     OS-)EX: LiberarReservas
+    EX->>EX: devolve o saldo reservado
     EX-)OS: ReservasLiberadas
     OS-)BI: CancelarOrcamento
     BI-)OS: OrcamentoCancelado
@@ -257,18 +273,18 @@ sequenceDiagram
 sequenceDiagram
     autonumber
     participant OS as OS Service
-    participant Q as billing-commands
-    participant BI as Billing
-    participant DLQ as billing-commands-dlq
+    participant Q as execution-commands
+    participant EX as Execution
+    participant DLQ as execution-commands-dlq
     participant NR as New Relic
 
-    OS-)Q: EstornarPagamento
+    OS-)Q: LiberarReservas
     loop até 5 recebimentos
-        Q->>BI: entrega a mensagem
-        BI->>BI: erro no Mercado Pago, não confirma a mensagem
+        Q->>EX: entrega a mensagem
+        EX->>EX: erro no DynamoDB, não confirma a mensagem
     end
     Q->>DLQ: move a mensagem
     NR->>NR: alerta de mensagem na DLQ
     OS->>OS: prazo da compensação vence e a saga fica FALHA_COMPENSACAO
-    Note over DLQ,BI: depois da correção, o redrive devolve a mensagem para a fila<br/>e a saga continua de onde parou
+    Note over DLQ,EX: depois da correção, o redrive devolve a mensagem para a fila<br/>e a saga continua de onde parou
 ```
