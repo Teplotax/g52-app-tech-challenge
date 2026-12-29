@@ -7,7 +7,7 @@
 | [ADR-001](ADR-001-comunicacao-sincrona.md) | Comunicação síncrona REST via API Gateway | 3 | Aceita; entre serviços, substituída pela [RFC-005](../rfcs/RFC-005-mensageria.md) |
 | [ADR-002](ADR-002-hpa.md) | Escalabilidade com HPA e Cluster Autoscaler | 3 | Aceita |
 | [ADR-003](ADR-003-ambientes.md) | Ambientes dev, hom e prod | 3 | Aceita |
-| [ADR-004](ADR-004-segredos-da-lambda.md) | Segredos da Lambda por variável de ambiente | 3 | Aceita; credencial do RDS removida pela ADR-011 |
+| [ADR-004](ADR-004-segredos-da-lambda.md) | Segredos da Lambda por variável de ambiente | 3 | Aceita; credencial do RDS e VPC removidas pela ADR-011 |
 | [ADR-005](ADR-005-observabilidade.md) | Observabilidade com New Relic | 3 | Aceita |
 | [ADR-006](ADR-006-autorizacao-por-role.md) | Autorização por roles CLIENTE e ADMIN | 3 | Aceita |
 | [ADR-007](ADR-007-divisao-em-microsservicos.md) | Divisão em três microsserviços | 4 | Aceita |
