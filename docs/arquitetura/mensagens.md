@@ -4,7 +4,7 @@ Os serviços trocam mensagens pelo Amazon SQS. Na saga, o OS Service envia **com
 
 ## Filas
 
-Todas as filas são do tipo standard, com DLQ e `maxReceiveCount` 5. Cada fila é criada pelo Terraform do serviço que a consome, porque o consumidor é o dono da sua caixa de entrada.
+Todas as filas são do tipo standard, com DLQ e `maxReceiveCount` 5. Todas são criadas pelo repositório `g52-infra-sqs-tech-challenge`, que sobe antes dos serviços. Assim as filas e as DLQs ficam num lugar só, e destruir um serviço não apaga mensagens que outro ainda vai enviar.
 
 | Fila | Consumidor | Produtores | Conteúdo |
 |---|---|---|---|
@@ -13,7 +13,7 @@ Todas as filas são do tipo standard, com DLQ e `maxReceiveCount` 5. Cada fila �
 | `g52-execution-commands-{env}` | Execution | OS Service | Comandos e compensações de diagnóstico, estoque e execução |
 | `g52-auth-clientes-{env}` | Lambda de autenticação | OS Service | Eventos de cadastro do cliente, para a projeção da Lambda |
 
-Cada fila tem a sua `-dlq`. O acesso é por IRSA: a role de cada service account só pode consumir a própria fila e enviar para as filas de que precisa.
+Cada fila tem a sua `-dlq`. O acesso é por IRSA: a role de cada service account só pode consumir a própria fila e enviar para as filas de que precisa. O Terraform de cada serviço monta essas permissões pelo nome das filas, sem depender do state do repositório das filas.
 
 ## Envelope
 
@@ -58,14 +58,16 @@ Respostas iniciadas pelo mecânico ou por compras, sem comando antes: `Diagnosti
 
 | Comando | Payload | Respostas |
 |---|---|---|
-| `GerarOrcamento` | `cliente` (nome, e-mail, documento), `veiculo`, `itens` do diagnóstico | `OrcamentoGerado` (total) |
-| `CriarCobranca` | `valor`, `servicos` aprovados | `CobrancaCriada` (link de pagamento) ou `CobrancaFalhou` |
+| `GerarOrcamento` | `cliente` (nome, e-mail, documento), `veiculo` (placa, modelo, ano), `servicos` e `precoHora` repassados do `DiagnosticoConcluido` | `OrcamentoGerado` (total e serviços) |
+| `CriarCobranca` | `valor` (sem ele, o total aprovado) | `CobrancaCriada` (link de pagamento) ou `CobrancaFalhou`. Repetido, devolve o link atual ou renova o vencido |
 | `EmitirNotaFiscal` | nenhum | `NotaFiscalEmitida` |
 | `CancelarOrcamento` (compensação) | `motivo` | `OrcamentoCancelado` |
-| `CancelarCobranca` (compensação) | `motivo` | `CobrancaCancelada`, ou `PagamentoEstornado` se o pagamento já tinha sido aprovado |
-| `EstornarPagamento` (compensação) | `motivo` | `PagamentoEstornado` |
+| `CancelarCobranca` (fora da saga atual) | `motivo` | `CobrancaCancelada`, ou `PagamentoEstornado` se o pagamento já tinha sido aprovado |
+| `EstornarPagamento` (fora da saga atual) | `motivo` | `PagamentoEstornado` |
 
-Respostas iniciadas pelo cliente ou pelo Mercado Pago: `OrcamentoAprovado` (serviços aprovados e valor), `OrcamentoRecusado`, `PagamentoConfirmado` e `PagamentoRecusado`.
+Respostas iniciadas pelo cliente ou pelo Mercado Pago: `OrcamentoAprovado` (serviços aprovados e valor), `OrcamentoRecusado`, `PagamentoConfirmado` e `PagamentoRecusado`. O `PagamentoRecusado` só entra no histórico da saga, porque o cliente pode tentar de novo no mesmo link.
+
+`CancelarCobranca` e `EstornarPagamento` eram compensações de quando o cliente pagava antes da execução. O Billing ainda os aceita, mas a saga não os envia, porque a cobrança só existe depois do ponto sem volta ([saga.md](saga.md)).
 
 ### Para a Lambda de autenticação (`auth-clientes`)
 
@@ -90,7 +92,7 @@ O serviço grava a mudança de estado e a mensagem de saída na mesma transaçã
 O SQS standard entrega pelo menos uma vez. Uma mensagem pode chegar repetida, e o consumidor precisa tolerar isso.
 
 - Antes de processar, o consumidor registra o `messageId` (tabela `mensagem_processada` no PostgreSQL, ou um `PutItem` condicional na tabela `mensagens` do DynamoDB) na mesma transação do efeito. Se já existir, descarta e confirma a mensagem.
-- O orquestrador ignora respostas que não combinam com o passo atual da saga. Por exemplo, um `ItensReservados` repetido depois que a saga já está em AGUARDANDO_PAGAMENTO.
+- O orquestrador ignora respostas que não combinam com o passo atual da saga. Por exemplo, um `ItensReservados` repetido depois que a execução já foi liberada.
 - Na cobrança, a chave de idempotência do Mercado Pago (`X-Idempotency-Key`) é o `messageId` do comando, então um reenvio não gera duas cobranças.
 
 ### Ordem
@@ -103,5 +105,5 @@ As filas standard não garantem ordem, mas a saga não depende disso. O orquestr
 |---|---|
 | Erro técnico no consumidor | A mensagem não é confirmada e volta depois do visibility timeout (30 s) |
 | 5 recebimentos sem sucesso | A mensagem vai para a DLQ, e um alerta no New Relic avisa |
-| Erro de negócio num passo | O serviço responde com a mensagem de falha (por exemplo, `CobrancaFalhou`), e o orquestrador compensa |
+| Erro de negócio num passo | O serviço responde com a mensagem de falha (por exemplo, `AquisicaoRecusada`), e o orquestrador compensa. Depois do serviço pronto, ele tenta a cobrança de novo |
 | Serviço fora do ar | As mensagens esperam na fila; nada se perde enquanto o serviço volta |
