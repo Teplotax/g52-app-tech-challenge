@@ -20,7 +20,7 @@ Restrições do grupo:
 
 - Uma fila de comandos por serviço participante (`billing-commands`, `execution-commands`) e uma fila de respostas do orquestrador (`os-saga-replies`).
 - Uma fila de eventos de cliente para a Lambda de autenticação (`auth-clientes`).
-- Cada fila é criada pelo Terraform do serviço que a consome.
+- Todas as filas são criadas pelo repositório `g52-infra-sqs-tech-challenge`. A proposta original deixava cada fila no Terraform do serviço que a consome; isso mudou em 21/12/2026, para a fila da Lambda e as DLQs ficarem junto das outras e não dependerem do ciclo de vida de um serviço.
 - Acesso por IRSA, com uma role por service account, sem chave de acesso no cluster.
 - Spring Cloud AWS (`@SqsListener` e `SqsTemplate`) nos serviços Java.
 
