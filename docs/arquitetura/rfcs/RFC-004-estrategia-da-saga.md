@@ -6,13 +6,13 @@
 
 ## Contexto
 
-Na Fase 4 a ordem de serviço passa por três microsserviços, cada um com o seu banco. Abrir a OS, diagnosticar, orçar, aprovar, reservar peças, cobrar e executar são transações locais em serviços diferentes. Não há transação distribuída (2PC): o DynamoDB e o Mercado Pago nem participariam dela. O enunciado pede o Saga Pattern com rollback por compensação, e que a escolha entre orquestração e coreografia seja justificada.
+Na Fase 4 a ordem de serviço passa por três microsserviços, cada um com o seu banco. Abrir a OS, diagnosticar, orçar, aprovar, reservar peças, executar e cobrar são transações locais em serviços diferentes. Não há transação distribuída (2PC): o DynamoDB e o Mercado Pago nem participariam dela. O enunciado pede o Saga Pattern com rollback por compensação, e que a escolha entre orquestração e coreografia seja justificada.
 
 O fluxo tem particularidades que pesam na escolha:
 
 - São 10 passos, com 3 esperas longas por pessoas (aprovação do cliente, aquisição de peças, pagamento), e cada espera tem prazo.
-- Há 7 caminhos de compensação diferentes, que dependem de onde a saga parou (ver [saga.md](../saga.md)).
-- O cancelamento pode vir da equipe a qualquer momento, inclusive depois do pagamento.
+- Há vários caminhos de compensação, que dependem de onde a saga parou, e um ponto sem volta (o serviço finalizado), depois do qual a saga só anda para a frente (ver [saga.md](../saga.md)).
+- O cancelamento pode vir da equipe a qualquer momento até o serviço ser finalizado.
 - A OS já tinha uma máquina de estados centralizada no monolito (`UpdateOrdemStatusUseCase`).
 
 ## Proposta
@@ -45,6 +45,6 @@ O critério decisivo foi a quantidade de caminhos de compensação e de prazos. 
 - A rota `GET /ordensDeServico/{id}/saga` mostra cada passo, e o New Relic mostra o trace atravessando os três serviços.
 - Falta de isolamento (o "I" do ACID): entre um passo e outro, outros fluxos enxergam estados intermediários. As contramedidas adotadas:
   - **semantic lock**: os status AGUARDANDO_* e a reserva de estoque marcam o recurso como "em uso";
-  - **reordenação dos passos**: a reserva vem antes da cobrança, então o passo com efeito externo (dinheiro) é o último compensável;
+  - **reordenação dos passos**: a cobrança vem por último, depois do serviço pronto. O passo com efeito externo (dinheiro) fica depois do ponto sem volta e é repetível, então nenhuma compensação precisa de estorno;
   - **valores relidos**: o Billing cobra o valor aprovado que ele mesmo guardou, e não um valor vindo na mensagem do orquestrador.
 - Se o OS Service cair, a saga para, mas nada se perde. Os comandos ficam na outbox, as respostas ficam na fila, e a saga continua quando o serviço volta.
